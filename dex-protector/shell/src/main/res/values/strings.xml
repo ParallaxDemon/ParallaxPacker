@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">parallax</string>
+    <string name="welcome_text">Welcome to use parallax!</string>
+    <string name="note_hint">Private note on this device</string>
+    <string name="note_save">Save encrypted note</string>
+    <string name="note_load">Open saved note</string>
+    <string name="note_rotate">Rotate note key</string>
+    <string name="note_done">Note operation completed.</string>
+    <string name="note_busy">Working…</string>
+    <string name="note_unavailable">Verified secure hardware unavailable.</string>
+    <string name="note_missing">No saved note on this device.</string>
+    <string name="note_locked">Set up a secure screen lock and unlock the device.</string>
+    <string name="note_recover">Key unavailable or record damaged. Recover from the original source.</string>
+    <string name="note_error">Could not complete the operation. Check storage and try again.</string>
+</resources>

@@ -1,0 +1,102 @@
+name: ParallaxPacker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PARALLAX_CHAIN_BUILD_KEY: ${{ vars.PARALLAX_CHAIN_BUILD_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
+
+jobs:
+  chain-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Chain tests (Python + host C vectors)
+        run: python3 -m unittest discover -s orchestrator/tests -v
+      - name: Python syntax
+        run: python3 -m py_compile orchestrator/*.py so-protector/scripts/*.py
+      - name: Generated stub verifier is current
+        run: |
+          cp so-protector/upx-devel/src/parallax_chain_token.h /tmp/chain_token.before
+          python3 orchestrator/gen_stub_chain_header.py
+          diff -u /tmp/chain_token.before so-protector/upx-devel/src/parallax_chain_token.h
+
+  aegis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install protector Python deps
+        run: python3 -m pip install -r so-protector/scripts/requirements-secure.txt
+      - name: Aegis anchors must match
+        env:
+          PARALLAX_AEGIS_ROOT_KEY_B64: ${{ secrets.PARALLAX_AEGIS_ROOT_KEY_B64 }}
+        run: |
+          python3 -c 'import base64,os,pathlib; pathlib.Path("aegis-root.key").write_bytes(base64.b64decode(os.environ["PARALLAX_AEGIS_ROOT_KEY_B64"]))'
+          python3 so-protector/scripts/aegis_resign.py --key-file aegis-root.key
+          git diff --exit-code -- so-protector/security/aegis-policy.json so-protector/security/aegis-policy.sig
+          python3 so-protector/scripts/parallax_aegis.py enforce
+
+  dex-shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Assemble DPT shell + protector
+        env:
+          PARALLAX_CHAIN_BUILD_KEY: ${{ env.PARALLAX_CHAIN_BUILD_KEY }}
+          ANDROID_KEYSTORE_PATH: ${{ secrets.ANDROID_KEYSTORE_PATH }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew -p dex-protector assemble
+
+  native-packer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Generate per-build chain key header
+        run: |
+          python3 -c 'import os,pathlib; pathlib.Path("chain-seed.hex").write_text(os.environ["PARALLAX_CHAIN_BUILD_KEY"])'
+          python3 so-protector/scripts/parallax_chain_keygen.py \
+            --out so-protector/upx-devel/src/parallax_chain_key.h \
+            --seed "$(cat chain-seed.hex)" --force
+          python3 orchestrator/gen_stub_chain_header.py
+      - name: Native packer + stub build
+        run: |
+          cmake -S so-protector/upx-devel -B so-protector/upx-devel/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build so-protector/upx-devel/build -j2
+      - name: PVM4/PVM6 C vectors
+        run: |
+          cc so-protector/tests/pvm4_roundtrip.c -o /tmp/pvm4 && /tmp/pvm4
+          cc so-protector/tests/pvm6_roundtrip.c -o /tmp/pvm6 && /tmp/pvm6

@@ -1,0 +1,24 @@
+ParallaxPacker combined notice
+================================
+
+This repository merges two upstream trees. Each keeps its own license; this
+file is an index, not a grant of extra rights.
+
+dex-protector/
+  ParallaxDPT / parallax-shell lineage — MIT License.
+  See dex-protector/LICENSE.
+
+so-protector/
+  ParallaxLibPacker wrapper code, scripts, tests and documentation:
+  All rights reserved. No license is granted by this repository.
+  See so-protector/LICENSE.
+  so-protector/upx-devel/ is a modified UPX fork under GPLv2+:
+  see so-protector/upx-devel/COPYING and so-protector/upx-devel/LICENSE.
+  Vendored subprojects carry their own notices.
+
+bridge/, orchestrator/ and root documentation are original ParallaxPacker code.
+They are provided under the same terms as the ParallaxLibPacker wrapper notice
+unless a specific file says otherwise.
+
+Third-party binary assets, JARs and native libraries inside either subsystem
+retain their upstream licenses and notices. Review them before redistribution.

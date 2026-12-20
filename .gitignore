@@ -1,0 +1,32 @@
+# Private trust root — never commit
+parallax-keys/
+*.key
+*.jks
+
+# Build outputs
+dex-protector/build/
+dex-protector/.gradle/
+dex-protector/shell/build/
+dex-protector/parallax/build/
+dex-protector/executable/
+so-protector/**/build/
+so-protector/packer-bin/
+*.apk
+*.aab
+
+# Temp / caches
+__pycache__/
+*.pyc
+*.tmp
+.tmp/
+work/
+ci-logs/
+
+# Do not ignore upstream binary assets that are intentionally tracked
+!dex-protector/parallax/src/test/resources/smshelper.apk
+!so-protector/tests/fixtures/*.so
+!so-protector/libDARK.so
+!so-protector/output.so
+!so-protector/parallax
+!so-protector/parallax_linux
+!so-protector/parallax_linux_bin/parallax_linux

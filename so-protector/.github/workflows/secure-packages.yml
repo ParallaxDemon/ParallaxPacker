@@ -1,0 +1,181 @@
+name: Secure package tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - "security/**"
+      - ".github/workflows/secure-packages.yml"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - "security/**"
+      - ".github/workflows/secure-packages.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: -r scripts/requirements-secure.txt
+
+      - name: Verify Aegis signed self-integrity
+        run: |
+          python scripts/parallax_aegis.py status
+          python scripts/parallax_aegis.py enforce
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Sanitizer host tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tests/pvm4_roundtrip.c -o /tmp/pvm4-asan
+          cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tests/pvm6_roundtrip.c -o /tmp/pvm6-asan
+          /tmp/pvm4-asan
+          /tmp/pvm6-asan
+
+      - name: Dependency audit
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python -m pip install --quiet pip-audit
+          python -m pip_audit -r scripts/requirements-secure.txt || true
+
+      - name: Python static analysis
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python -m pip install --quiet bandit
+          python -m bandit -q -r scripts || true
+
+      - name: Secret-pattern scan
+        shell: bash
+        run: python scripts/scan_secrets.py
+
+      - name: Fuzz PVM6 verifier
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v clang >/dev/null 2>&1 || {
+            echo "clang with libFuzzer is required on Linux runners" >&2
+            exit 1
+          }
+          clang -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined \
+            tests/fuzz_pvm6.c -o /tmp/fuzz-pvm6
+          /tmp/fuzz-pvm6 -runs=5000 -max_len=8192
+
+      - name: Generate and validate deterministic SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/generate_sbom.py --out sbom.spdx.json
+          python scripts/generate_sbom.py --out sbom.check.json
+          diff -u sbom.spdx.json sbom.check.json
+
+      - name: Publish release asset sbom-${{ matrix.os }}-${{ matrix.python }}
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          TAG="ci-${{ github.sha }}"
+          ASSET="sbom-${{ matrix.os }}-${{ matrix.python }}.zip"
+          STAGE="$RUNNER_TEMP/rel-asset-1"
+          mkdir -p "$STAGE"
+          for spec in \
+            "sbom.spdx.json"
+          do
+            for p in $spec; do
+              [ -e "$p" ] || continue
+              if [ -d "$p" ] && [[ "$spec" == */ ]]; then
+                cp -a "$p"/. "$STAGE/" 2>/dev/null || true
+              else
+                cp -a "$p" "$STAGE/" 2>/dev/null || true
+              fi
+            done
+          done
+          if [ -z "$(find "$STAGE" -mindepth 1 -print -quit)" ]; then
+            echo "No files found for release asset: $ASSET" >&2
+            exit 0
+          fi
+          (cd "$STAGE" && zip -rq "$ASSET" .)
+          for i in 1 2 3; do
+            gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              || gh release create "$TAG" -R "$GITHUB_REPOSITORY" -t "CI build ${TAG}" --prerelease --generate-notes >/dev/null 2>&1 \
+              || true
+            gh release upload "$TAG" "$STAGE/$ASSET" -R "$GITHUB_REPOSITORY" --clobber && break
+            [ "$i" = 3 ] && exit 1
+            sleep 3
+          done
+      - name: Benchmark
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python scripts/benchmark.py --out benchmark.json
+
+      - name: Publish release asset benchmark-${{ matrix.python }}
+        if: ${{ (runner.os == 'Linux) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          TAG="ci-${{ github.sha }}"
+          ASSET="benchmark-${{ matrix.python }}.zip"
+          STAGE="$RUNNER_TEMP/rel-asset-2"
+          mkdir -p "$STAGE"
+          for spec in \
+            "benchmark.json"
+          do
+            for p in $spec; do
+              [ -e "$p" ] || continue
+              if [ -d "$p" ] && [[ "$spec" == */ ]]; then
+                cp -a "$p"/. "$STAGE/" 2>/dev/null || true
+              else
+                cp -a "$p" "$STAGE/" 2>/dev/null || true
+              fi
+            done
+          done
+          if [ -z "$(find "$STAGE" -mindepth 1 -print -quit)" ]; then
+            echo "No files found for release asset: $ASSET" >&2
+            exit 0
+          fi
+          (cd "$STAGE" && zip -rq "$ASSET" .)
+          for i in 1 2 3; do
+            gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              || gh release create "$TAG" -R "$GITHUB_REPOSITORY" -t "CI build ${TAG}" --prerelease --generate-notes >/dev/null 2>&1 \
+              || true
+            gh release upload "$TAG" "$STAGE/$ASSET" -R "$GITHUB_REPOSITORY" --clobber && break
+            [ "$i" = 3 ] && exit 1
+            sleep 3
+          done
